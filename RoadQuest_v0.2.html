@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Road Quest v0.2</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<style>
+html,body{margin:0;height:100%;font-family:sans-serif;}
+body{overflow:hidden;}
+.page{display:none;height:calc(100vh - 60px);}
+.page.active{display:block;}
+#map{height:100%;width:100%;}
+.bottom{
+position:fixed;bottom:0;left:0;right:0;height:60px;
+display:flex;background:#fff;border-top:1px solid #ccc;z-index:2000;
+}
+.btn{flex:1;border:none;background:#fff;font-size:13px;}
+.info{
+position:absolute;top:10px;left:10px;z-index:1000;
+background:white;padding:10px;border-radius:10px;
+box-shadow:0 2px 8px rgba(0,0,0,.2);
+}
+.locate{
+position:absolute;right:10px;bottom:80px;z-index:1000;
+border:none;border-radius:50%;width:52px;height:52px;font-size:24px;
+}
+.panel{padding:16px;}
+.card{
+background:#f5f5f5;padding:12px;margin:8px 0;border-radius:10px;
+}
+</style>
+</head>
+<body>
+
+<div id="mapPage" class="page active">
+<div class="info">
+<b>Road Quest v0.2</b><br>
+<span id="status">GPS待機中...</span><br>
+距離: <span id="distance">0</span> km<br>
+記録点: <span id="points">0</span>
+</div>
+
+<button class="locate" onclick="goToMe()">📍</button>
+<div id="map"></div>
+</div>
+
+<div id="achievements" class="page panel">
+<h2>🏆 実績</h2>
+<div id="achList"></div>
+</div>
+
+<div id="stats" class="page panel">
+<h2>📊 統計</h2>
+<div class="card">総距離: <span id="statsDistance">0</span> km</div>
+<div class="card">記録点数: <span id="statsPoints">0</span></div>
+</div>
+
+<div id="settings" class="page panel">
+<h2>⚙️ 設定</h2>
+<button onclick="clearData()">データ削除</button>
+</div>
+
+<div class="bottom">
+<button class="btn" onclick="showPage('mapPage')">🗺️<br>マップ</button>
+<button class="btn" onclick="showPage('achievements')">🏆<br>実績</button>
+<button class="btn" onclick="showPage('stats')">📊<br>統計</button>
+<button class="btn" onclick="showPage('settings')">⚙️<br>設定</button>
+</div>
+
+<script>
+const map=L.map('map').setView([35.44,137.13],15);
+
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+attribution:'© OpenStreetMap'
+}).addTo(map);
+
+let currentLatLng=null;
+
+let oldPath=JSON.parse(localStorage.getItem("rq_path")||"[]");
+let todayPath=[];
+
+let oldLine=L.polyline(oldPath,{color:'green',weight:4}).addTo(map);
+let todayLine=L.polyline(todayPath,{color:'blue',weight:5}).addTo(map);
+
+let marker=null;
+let totalDistance=parseFloat(localStorage.getItem("rq_distance")||"0");
+
+function updateUI(){
+document.getElementById("points").textContent=oldPath.length+todayPath.length;
+document.getElementById("distance").textContent=(totalDistance/1000).toFixed(2);
+document.getElementById("statsDistance").textContent=(totalDistance/1000).toFixed(2);
+document.getElementById("statsPoints").textContent=oldPath.length+todayPath.length;
+
+let a=[];
+if(totalDistance>=100)a.push("🚶 100m移動");
+if(totalDistance>=1000)a.push("🚶 1km移動");
+if(totalDistance>=5000)a.push("🚶 5km移動");
+if(totalDistance>=10000)a.push("🚶 10km移動");
+
+document.getElementById("achList").innerHTML =
+a.length ? a.map(x=>"<div class='card'>"+x+"</div>").join("") :
+"<div class='card'>まだ実績なし</div>";
+}
+
+function distance(a,b,c,d){
+const R=6371000;
+const p=Math.PI/180;
+const x=(c-a)*p;
+const y=(d-b)*p;
+const q=Math.sin(x/2)**2+Math.cos(a*p)*Math.cos(c*p)*Math.sin(y/2)**2;
+return 2*R*Math.atan2(Math.sqrt(q),Math.sqrt(1-q));
+}
+
+navigator.geolocation.watchPosition(pos=>{
+
+const lat=pos.coords.latitude;
+const lng=pos.coords.longitude;
+
+document.getElementById("status").textContent="GPS記録中";
+
+if(currentLatLng){
+const d=distance(currentLatLng[0],currentLatLng[1],lat,lng);
+
+if(d<3)return;
+
+totalDistance+=d;
+localStorage.setItem("rq_distance",totalDistance);
+}
+
+currentLatLng=[lat,lng];
+
+if(!marker){
+marker=L.marker([lat,lng]).addTo(map);
+}else{
+marker.setLatLng([lat,lng]);
+}
+
+todayPath.push([lat,lng]);
+todayLine.setLatLngs(todayPath);
+
+localStorage.setItem("rq_path",
+JSON.stringify(oldPath.concat(todayPath)));
+
+updateUI();
+
+},err=>{
+
+let msg="GPSエラー";
+if(err.code===1) msg="位置情報が拒否されました";
+if(err.code===2) msg="位置情報取得不可";
+if(err.code===3) msg="GPSタイムアウト";
+
+document.getElementById("status").textContent=msg;
+
+},{
+enableHighAccuracy:true,
+maximumAge:0,
+timeout:10000
+});
+
+function goToMe(){
+if(currentLatLng){
+map.setView(currentLatLng,18);
+}
+}
+
+function clearData(){
+if(confirm("全データ削除？")){
+localStorage.clear();
+location.reload();
+}
+}
+
+function showPage(id){
+document.querySelectorAll(".page").forEach(p=>p.classList.remove("active"));
+document.getElementById(id).classList.add("active");
+
+if(id==="mapPage"){
+setTimeout(()=>map.invalidateSize(),200);
+}
+}
+
+updateUI();
+</script>
+</body>
+</html>
